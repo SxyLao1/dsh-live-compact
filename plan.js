@@ -1378,10 +1378,36 @@ function hasProtectedToolFact(line) {
 // assistant line as an unresolved decision when the line contains a decision
 // verb or the explicit Chinese plan form; this avoids treating `us-east-1`
 // and `claude-3-5` as commands that block the cut.
+// Inspect each occurrence separately. A scientific noun on the same line as
+// a choice must not authorize dropping the choice. Keep ambiguous verbs.
+function isSelectionNoun(before, after) {
+  if (/^(?:器|框(?!架)|项(?!目)|菜单|列表|符(?!合))/.test(after)) {
+    // 选择菜单 can describe a widget or an action such as 选择菜单中的第三项.
+    if (/^(?:菜单|列表|项|框|符)(?:中的|里的|内的|的第|第|作为|而非|之一)/.test(after)) return false;
+    return !/(?:我们|我|最终|已经|正在|将要|应当|需要|优先|请|要|会|先|再|已|将|正要|改为)\s*$/.test(before);
+  }
+  if (!/(?:正|多样)$/.test(before)) return false;
+  // 正 alone can mean "currently" (我正选择). Never ignore a following
+  // object such as 候选人 or an action like 选择基因作为输入.
+  const qualifier = /(?:没有|未发现|未检测到|发现了?|检测到|不支持|受到|经历了?|适应的|基因的|位点的|进化的|生物学的|[ωΩ]\s*[>＞]\s*1\s*的?)(?:正|多样)$/u;
+  const boundary = /(?:^|[\s，。；、：,:;（“「【]|与|和|或)(?:正|多样)$/u;
+  if (qualifier.test(before)) {
+    return /^(?:候选)?(?:$|[，。；、：,.!?！？）”」】]|和|或|均|有关|信号|压力|证据|作用)/u.test(after);
+  }
+  return boundary.test(before) &&
+    /^(?:$|[，。；、：,.!?！？）”」】]|[和或](?:正|多样)选择|均|有关|信号|压力|证据|作用)/u.test(after);
+}
+
 function unresolvedAssistantDecision(line) {
   const text = String(line || "");
   if (/方案\s*[A-Za-z0-9]/.test(text)) return true;
-  if (/(?:决定|采用|选用|固定为|改用|切换到|定为)|选择(?!器|框(?!架)|项(?!目)|菜单|列表|符(?!合))/.test(text)) return true;
+  if (/(?:决定|采用|选用|固定为|改用|切换到|定为)/.test(text)) return true;
+  for (const { index } of text.matchAll(/选择/g)) {
+    // Bound the context even for very long tool-adjacent assistant lines.
+    const before = text.slice(Math.max(0, index - 24), index);
+    const after = text.slice(index + 2, index + 18);
+    if (!isSelectionNoun(before, after)) return true;
+  }
   return /\b(?:pinned\s+to|decid(?:e|ed|es)|adopt(?:ed|s)?|selected|choose|chosen|will\s+use|must\s+use)\b/i.test(text);
 }
 
