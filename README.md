@@ -4,20 +4,36 @@
 
 一段对话做久了，读过的日志、跑过的命令和工具输出会越积越多。Live Compact 会在长任务的工具步骤之间和每轮结束时检查，能安全收短的长输出就整理一下。这一步在本机做，无需再请求模型。只替换选中的一段，切点前面的内容保持原样。整理前会备份原文，备份失败就保留原来的内容。
 
-**默认安装 [1.1.19](https://github.com/Tranquillitatis-Lab/dsh-live-compact/releases/tag/v1.1.19)**，npm 的 `latest` 指向这个版本（引入卡片引导的平衡右边界二分回缩与 `>64K` 多趟最老窗口前向排空，三模型 60 题实测 `0` 次 `card-rejected`、68 刀省下 `1,127,643` token、平均上下文创历史最低 `38,782`）。需要 Billion Context 接管新压缩并按需只读恢复旧卡的用户，可显式安装 [1.1.15](#按需安装-1115)。版本变更见 [CHANGELOG.md](CHANGELOG.md)。
+**默认安装 [1.1.20](https://github.com/Tranquillitatis-Lab/dsh-live-compact/releases/tag/v1.1.20)**。轮中小切默认开启。需要 Billion Context 接管新压缩并按需只读恢复旧卡的用户，可显式安装 [1.1.15](#按需安装-1115)。版本变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 姐妹项目
 
-**Live Compact** 系列目前面向两个宿主分别提供原生实现，共享“每轮结束后本机就地小切、不调用模型、保留切点前 KV 缓存前缀、切前落盘原子备份且失败拒切”的核心设计，各自适配宿主协议，版本、代码与测评数据独立维护：
+**Live Compact** 系列目前面向两个宿主分别提供原生实现，共享“在本机就地小切、不调用模型、保留切点前 KV 缓存前缀、切前落盘原子备份且失败拒切”的核心设计，各自适配宿主协议，版本、代码与测评数据独立维护：
 
 | 项目 | 面向宿主 | 当前版本 | 核心特点 | 安装方式 | 同宿主三模型 60 题实测 |
 | --- | --- | :---: | --- | --- | --- |
-| **DSH Live Compact**（本仓库） | **DSH** (`>=0.2.0-rc.2 <0.3.0`，headless / 网页端 / 桌面端) | `v1.1.19` | 区分云端与本地路由、内置 Windows ACL 与多进程独占旋转锁、提供 `dsh-live-compact stats` 统计与国内镜像 | `dsh plugin --profile headless add dsh-live-compact@1.1.19` | 整题 `48/60`、均奖 `0.97183`（> 原版）、缓存 `93.22%`、上下文均 `38,782`（−5.1%）、68 刀省 `1,127,643` tok；HY4 创 `18/20` · `387/391` 新高（[1.1.19 报告](docs/benchmark-dsh-1.1.19.md)） |
+| **DSH Live Compact**（本仓库） | **DSH** (`>=0.2.0-rc.2 <0.3.0`，headless / 网页端 / 桌面端) | `v1.1.20` | 区分云端与本地路由、内置 Windows ACL 与多进程独占旋转锁、提供 `dsh-live-compact stats` 统计与国内镜像 | `dsh plugin --profile headless add dsh-live-compact@1.1.20` | 满分 49/60，评分点 1,159/1,173，缓存 92.640%，轮中净减估算 445,459 token（[实测](docs/benchmark-dsh-1.1.20.md)） |
 | **[Pi Live Compact](https://github.com/MerkyorLynn/pi-live-compact)** | **Pi** (`@earendil-works/pi-coding-agent` `^1.5.2`) | `v0.1.8` | 接入 Pi `turn_end` / `context_edit`；自适应任务护栏（`<85%` 保护当前任务、下一题首轮单批清空旧任务）；支持与 Billion Context 共存让权及 `live_compact_recall` | `pi install npm:pi-live-compact` | 整题 `40/60`（+2）、Rubric `1,126/1,173`（+21）、总 Prompt `−30.5%`、重读已裁 `79→0`（[报告](https://github.com/MerkyorLynn/pi-live-compact/blob/main/docs/benchmark-pi-0.1.8.md)） |
 
 > 注：两仓均为 WebUniverse 固定 20 题 × 3 模型（60 题 / 1,173 项），但 **DSH 采用每题独立会话串行**、**Pi 采用 20 题单臂连续持久化会话**，各自仅与对应原版宿主对照，不跨宿主直接比较绝对通过率。
 
-## 1.1.19 三模型 60 题测评
+## 1.1.20 三模型 60 题测评
+
+![1.1.20 三模型对照](docs/benchmark-dsh-summary-1.1.20.png)
+
+与 1.1.19 对比，同一套 WebUniverse 20 题在三个模型上各测一轮，合计 60 题。整题满分从 48/60 到 49/60，评分点从 1,140 到 1,159（共 1,173 项），平均得分率从 0.971829 到 0.986808。加权缓存命中率从 93.221% 到 92.640%。
+
+- STEP‑5 的缓存命中率从 91.119% 到 91.758%。
+- HY4 Flash 的缓存命中率从 92.970% 到 91.929%。
+- GLM‑5.3 Flash 的缓存命中率从 95.550% 到 94.514%。
+
+全程小切估算净减 1,150,388 token，其中轮中 20 次，估算净减 445,459 token。20 次切后首次请求输入下降，合计少带 421,647 token。输入差还受新增工具结果等影响。答题总耗时从 21,201.9 秒到 18,260.2 秒。上下文水位供参考。
+
+1.1.19 的 HY4 有一题缺结束回执，去掉这题后两版 HY4 质量持平。部分重试的用量分项不全，未补算。每个版本各跑一次。
+
+[完整报告](docs/benchmark-dsh-1.1.20.md) · [逐题与逐切数据](docs/benchmark-dsh-1.1.20.json)
+
+## 1.1.19 历史测评
 
 ![1.1.19 三模型 60 题汇总对照](docs/benchmark-dsh-summary-1.1.19.png)
 
@@ -52,19 +68,19 @@
 headless：
 
 ```sh
-dsh plugin --profile headless add dsh-live-compact@1.1.19
+dsh plugin --profile headless add dsh-live-compact@1.1.20
 ```
 
 网页端：
 
 ```sh
-dsh plugin --profile web add dsh-live-compact@1.1.19
+dsh plugin --profile web add dsh-live-compact@1.1.20
 ```
 
 想先装到本机看版本：
 
 ```sh
-npm install -g dsh-live-compact@1.1.19
+npm install -g dsh-live-compact@1.1.20
 dsh-live-compact --version
 ```
 
@@ -80,7 +96,7 @@ dsh-live-compact --version
 
 ## 长任务轮中小切
 
-从 1.1.20 候选开始，轮中小切默认开启，无需配置。启动 DSH 前设 `SPINE_MID_TURN=0` 可恢复仅在轮末小切的行为。移除该变量或设为 `1` 即可重新开启。
+从 1.1.20 开始，轮中小切默认开启，无需配置。启动 DSH 前设 `SPINE_MID_TURN=0` 可恢复仅在轮末小切的行为。移除该变量或设为 `1` 即可重新开启。
 
 启用后，自动压缩先执行宿主压力检查。宿主未执行压缩、上一步工具调用全部配对、没有待处理的新输入时，才检查轮中小切。上下文需达到 48,000 token 和 `minTokens`，超过 `keepRoundTokens` 且低于 650,000。每次请求前最多切一刀。最近 `keepRounds` 个完整工具轮（默认 3 个）保留原文，长 `read` 也计入。轮末仍按原规则收尾。
 
@@ -228,14 +244,14 @@ Windows 会重新设置备份访问权限，失败时停止写备份并保留原
 从 npm 装。headless 和网页是两个 profile，要各装一次。桌面端是另一个 profile，普通 `dsh plugin --profile desktop` 会被拒绝。
 
 ```sh
-dsh plugin --profile headless add dsh-live-compact@1.1.19
-dsh plugin --profile web add dsh-live-compact@1.1.19
+dsh plugin --profile headless add dsh-live-compact@1.1.20
+dsh plugin --profile web add dsh-live-compact@1.1.20
 ```
 
 想先装到本机看版本：
 
 ```sh
-npm install -g dsh-live-compact@1.1.19
+npm install -g dsh-live-compact@1.1.20
 dsh-live-compact --version
 ```
 
