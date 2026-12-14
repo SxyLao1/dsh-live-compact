@@ -242,6 +242,75 @@ function setTotal(f, tokens) {
   f.prices.set(system, f.prices.get(system) + tokens - f.measure().totalTokens);
 }
 
+test("a short cached prefix defers a profitable mid-turn cut before backup", async t => {
+  const { f, engine, agent, run, h, controller } = setup(t);
+  for (const [, result] of f.rounds.slice(-8, -3)) f.prices.set(result, 5400);
+  setTotal(f, 52000);
+  const original = engine.summarize.bind(engine);
+  let backups = 0;
+  engine.summarize = (...args) => { backups++; return original(...args); };
+  await run();
+  assert.equal(backups, 0);
+  assert.deepEqual(engine.stateFor(agent).midTurnBudget.charges, []);
+  const rows = readFileSync(join(h.root, "spine-decisions.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
+  assert.ok(rows.some(r => r.trigger === "mid-turn" && r.reason === "cache-prefix"));
+  await engine.runTurnStoppingMaintenance(agent, controller.signal, 2);
+  assert.ok(f.summaries().length > 0);
+});
+
+test("a large suffix waits for pressure without reducing the protected tool tail", async t => {
+  const env = setup(t);
+  const { f, engine, agent, h, run } = env;
+  const recent = f.rounds.slice(-3);
+  for (const [, result] of recent) f.prices.set(result, 5500);
+  setTotal(f, 54000);
+  await run();
+  assert.equal(f.summaries().length, 0);
+  const rows = readFileSync(join(h.root, "spine-decisions.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
+  assert.ok(rows.some(r => r.reason === "cache-prefix"));
+  assert.deepEqual(engine.stateFor(agent).midTurnBudget.charges, []);
+  assert.ok(recent.flat().every(seq => f.session.surface.nodes.includes(seq)));
+  await moreSteps(env, 9, 4, 3600);
+  assert.equal(f.summaries().length, 1);
+  assert.ok(f.rounds.slice(-3).flat().every(seq => f.session.surface.nodes.includes(seq)));
+});
+
+test("the actual framed card must still meet the cache prefix guard", async t => {
+  const { f, engine, ctx, agent, run, h } = setup(t);
+  for (const [, result] of f.rounds.slice(-3)) f.prices.set(result, 5000);
+  setTotal(f, 56500);
+  const summarize = engine.summarize.bind(engine);
+  let built = false;
+  engine.summarize = async (...args) => {
+    const summary = await summarize(...args);
+    built = true;
+    ctx.tokenMeter.estimateMessage = () => 800;
+    return summary;
+  };
+  const seq = f.session.seq;
+  await run();
+  assert.ok(built);
+  assert.equal(f.session.seq, seq);
+  assert.deepEqual(engine.stateFor(agent).midTurnBudget.charges, []);
+  const rows = readFileSync(join(h.root, "spine-decisions.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
+  assert.ok(rows.some(r => r.reason === "cache-prefix"));
+});
+
+test("a warm turn waits for a larger second gain and resumes once it accumulates", async t => {
+  const env = setup(t);
+  const { engine, f, agent, run, h } = env;
+  await run();
+  await moreSteps(env, 9, 4, 3600);
+  assert.equal(f.summaries().length, 1);
+  const rows = readFileSync(join(h.root, "spine-decisions.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
+  assert.ok(rows.some(r => r.trigger === "mid-turn" && r.reason === "repeat-gain"));
+  const budget = engine.stateFor(agent).midTurnBudget;
+  assert.equal(budget.charges.length, 1);
+  await moreSteps(env, 13, 4, 3600);
+  assert.equal(f.summaries().length, 2);
+  assert.deepEqual(budget.charges.map(c => c.step), [9, 17]);
+});
+
 test("mid-turn rejects small gains before backup and leaves turn-end drain available", async t => {
   const env = setup(t);
   const { f, engine, run, agent, controller } = env;

@@ -299,6 +299,8 @@ const MID_TURN_STEP_GAP = 4;
 const MID_TURN_MIN_GAIN = 8000;
 const MID_TURN_MAX_CUTS = 6;
 const MID_TURN_REWRITE_LIMIT = 96000;
+const MID_TURN_PREFIX_FLOOR = 16000;
+const MID_TURN_REPEAT_GAIN = 20000;
 
 // A single pre-step cut is charged the full suffix after the retained prefix
 // (the same basis as flushDrainStats). Include the framed card and host overhead.
@@ -310,6 +312,13 @@ function midTurnSkipReason(chunk, total, framed, spent) {
   if (saved < MID_TURN_MIN_GAIN) return "low-gain";
   if (rewrite > saved) return "rewrite-cost";
   if (spent + rewrite > MID_TURN_REWRITE_LIMIT) return "rewrite-budget";
+  // Avoid replacing most of a warm prompt to make a marginal cut. As pressure
+  // rises, relax the prefix guard first, then the extra gain for repeat cuts.
+  // Keep the hard rewrite and gain limits even at high pressure.
+  if (total < URGENT_TOKENS + MID_TURN_PREFIX_FLOOR &&
+      (chunk.prefix < MID_TURN_PREFIX_FLOOR || chunk.prefix * 2 < rewrite * 3)) return "cache-prefix";
+  if (spent > 0 && total < URGENT_TOKENS + 2 * MID_TURN_PREFIX_FLOOR &&
+      saved < MID_TURN_REPEAT_GAIN) return "repeat-gain";
   return null;
 }
 
