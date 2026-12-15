@@ -281,6 +281,13 @@ export default class LiveCompactEntry {
         if (!installed || installedFiber !== fiber) throw new Error("spine: replacement compaction was not registered");
         const { store, key } = rootStockReplacement;
         restoreStockOnUnload(ctx, rootStockReplacement);
+        // Cordis normally notifies consumers when the old provider leaves
+        // active state. Its slot now belongs to our still-loading provider,
+        // so that notification is skipped. Invalidate the old bindings before
+        // waiting for disposal. Activation will rebind them in the same scope.
+        if (rootStockReplacement.current.dependents?.size) {
+          ctx.reflect.notify(["compaction"]);
+        }
         rootStockReplacement.commit();
         const finishTakeover = () => {
           if (!isCurrent()) return;
