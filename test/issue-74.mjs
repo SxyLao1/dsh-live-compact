@@ -15,6 +15,8 @@ import LiveCompact from "../shell.js";
 import Spine from "../index.js";
 import { STOCK_ENGINE } from "../adapter.js";
 
+// Cordis 4.0 stores active bindings in store, 4.1 in committed.
+const commandBinding = (fiber) => (fiber.committed ?? fiber.store).compaction;
 const LIVE = "dsh-live-compact";
 const INIT = Symbol.for("cordis.init");
 const STOCK_CONFIG = { thresholdRatio: 0.6, retainRatio: 0.1, auto: true };
@@ -160,6 +162,33 @@ for (const failure of ["module", "import", "construct", "after-super", "session/
     if (failure === "projection") assert.equal(registrations, 2);
   });
 }
+
+test("issue 93: a failed takeover leaves one command bound to the original provider", { timeout: 5000 }, async (t) => {
+  const commands = new Set();
+  class Command {
+    static inject = ["compaction"];
+    constructor(ctx) {
+      const run = () => ctx.compaction.compactNow();
+      commands.add(run);
+      ctx.effect(() => () => { commands.delete(run); });
+    }
+  }
+  const h = await host(t, { Command, throwOn: "session/event" });
+  const loader = h.ctx.loader;
+  await loader.root.update([stockRow(), { id: "command-compact", name: "command-fixture" }]);
+  await loader.await();
+  const original = h.record();
+  const marker = Symbol("original");
+  h.owner().compactNow = () => marker;
+  await loader.root.create(structuredClone(liveRow));
+  await loader.await();
+  assert.ok(h.warnings.some((line) => line.includes("本会话未接管")));
+  assert.ok(h.record() === original);
+  assert.ok(commandBinding(loader.store["command-compact"].fiber) === original);
+  assert.equal(commands.size, 1);
+  assert.equal([...commands][0](), marker);
+  assert.equal(loader.store["compaction-basic"].disabled, false);
+});
 
 test("cancelling Live Compact while stock import is pending leaves stock in control", async (t) => {
   const stockImport = Promise.withResolvers();
@@ -319,7 +348,7 @@ for (const bundle of [true, false]) {
         if (mode === "none") return;
         const command = entries["command-compact"].fiber;
         assert.equal(command.state, 2);
-        if (mode !== "inert") assert.ok(command.committed.compaction === h.record());
+        if (mode !== "inert") assert.ok(commandBinding(command) === h.record());
         if (mode === "read") {
           const marker = Symbol("called");
           h.owner().compactNow = () => marker;
@@ -363,7 +392,7 @@ test("issue 93: waiting for a slow consumer does not publish a stale engine on c
   await disabling;
   await loader.await();
   assert.ok(h.owner() instanceof BasicCompactionEngine && !(h.owner() instanceof Spine));
-  assert.ok(loader.store["command-compact"].fiber.committed.compaction === h.record());
+  assert.ok(commandBinding(loader.store["command-compact"].fiber) === h.record());
   assert.equal(starts, 2);
   assert.equal(loader.store["compaction-basic"].disabled, false);
 });
@@ -409,7 +438,7 @@ test("issue 93: dispatch survives failure after command invalidation", { timeout
   await loader.await();
   const initial = h.record();
   const stock = loader.store["compaction-basic"];
-  const target = initial.ctx.fiber;
+  const target = initial.fiber ?? initial.ctx.fiber;
   let injected = false;
   const original = target.dispose;
   target.dispose = () => { injected = true; throw new Error("failed before disposal"); };
@@ -420,7 +449,7 @@ test("issue 93: dispatch survives failure after command invalidation", { timeout
     assert.ok(h.record() === initial);
     assert.equal(stock.disabled, false);
     assert.equal(loader.store["command-compact"].fiber.state, 2);
-    assert.ok(loader.store["command-compact"].fiber.committed.compaction === initial);
+    assert.ok(commandBinding(loader.store["command-compact"].fiber) === initial);
   } finally {
     target.dispose = original;
   }
